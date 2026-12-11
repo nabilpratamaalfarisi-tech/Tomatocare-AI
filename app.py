@@ -1,5 +1,9 @@
+import base64
+import io
 import json
 import re
+from datetime import datetime, timedelta, timezone
+from html import escape
 
 import numpy as np
 import streamlit as st
@@ -141,10 +145,13 @@ h1, h2, h3, h4 { font-family: 'Fraunces', serif !important; color: var(--forest)
 .section-desc { color: var(--muted); font-size: 15px; margin-bottom: 18px; }
 
 /* Panel */
-div[data-testid="stVerticalBlockBorderWrapper"] {
+.st-key-upload_panel, .st-key-result_panel {
     background: #fff; border: 1px solid var(--line); border-radius: 12px;
-    box-shadow: none; padding: 10px 8px;
+    padding: 24px 24px 28px; box-sizing: border-box; overflow: hidden;
 }
+.st-key-upload_panel h4, .st-key-result_panel h4 { margin: 0 0 4px; padding: 0; }
+.actions li { font-size: 14px !important; line-height: 1.7; margin-bottom: 4px; }
+.note { margin-bottom: 0; }
 
 /* Uploader */
 [data-testid="stFileUploader"] section {
@@ -203,6 +210,20 @@ div.stButton > button:disabled { background: #E3E8E5; border-color: #E3E8E5; col
 .warn-low { background: #FBE7E3; border-left: 3px solid var(--tomato); color: #7A241A;
             border-radius: 6px; padding: 12px 14px; font-size: 13px; line-height: 1.6; margin-bottom: 18px; }
 
+/* Riwayat */
+.h-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; margin-top: 6px; }
+.h-card { display: flex; gap: 14px; align-items: center; background: #fff; border: 1px solid var(--line);
+          border-radius: 12px; padding: 12px; min-width: 0; }
+.h-card img { width: 72px; height: 72px; border-radius: 8px; object-fit: cover; flex-shrink: 0; background: #E7ECE8; }
+.h-body { min-width: 0; flex: 1; }
+.h-title { font-weight: 600; color: var(--forest); font-size: 15px; margin-bottom: 4px;
+           white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.h-meta { color: var(--ink); font-size: 13px; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.h-file { color: var(--muted); font-size: 12px; margin-top: 2px;
+          white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-key-clear_history button { background: #fff; color: var(--forest) !important; border: 1px solid var(--line); min-height: 40px; }
+.st-key-clear_history button:hover { background: #FBE7E3; border-color: var(--tomato); color: var(--tomato) !important; }
+
 [data-testid="stExpander"] { border: 1px solid var(--line); border-radius: 10px; background: #fff; }
 
 .footer { text-align: center; color: #86948B; font-size: 12px; padding: 36px 0 4px; }
@@ -228,6 +249,24 @@ def html(markup: str) -> None:
 # =====================================================
 # MODEL
 # =====================================================
+
+WIB = timezone(timedelta(hours=7))
+MAX_HISTORY = 12
+
+if "history" not in st.session_state:
+    st.session_state.history = []
+
+
+def make_thumb(img, size=144):
+    """Buat thumbnail persegi (base64 JPEG) untuk kartu riwayat."""
+    w, h = img.size
+    s = min(w, h)
+    left, top = (w - s) // 2, (h - s) // 2
+    thumb = img.crop((left, top, left + s, top + s)).resize((size, size))
+    buf = io.BytesIO()
+    thumb.save(buf, format="JPEG", quality=80)
+    return base64.b64encode(buf.getvalue()).decode()
+
 
 @st.cache_resource
 def load_tomato_model():
@@ -324,7 +363,7 @@ upload_col, result_col = st.columns(2, gap="large")
 # =====================================================
 
 with upload_col:
-    with st.container(border=True):
+    with st.container(key="upload_panel"):
         st.markdown("#### Foto daun")
         uploaded_file = st.file_uploader(
             "Unggah gambar daun",
@@ -356,7 +395,7 @@ with upload_col:
 # =====================================================
 
 with result_col:
-    with st.container(border=True):
+    with st.container(key="result_panel"):
         st.markdown("#### Hasil analisis")
 
         if analyze and image is not None:
@@ -369,6 +408,16 @@ with result_col:
                 best_class, confidence = top[0]
                 title, sev, desc, actions = lookup_info(best_class)
                 sev_label, sev_fg, sev_bg = SEVERITY[sev]
+
+                st.session_state.history.insert(0, {
+                    "thumb": make_thumb(image),
+                    "title": title,
+                    "sev": sev,
+                    "conf": confidence,
+                    "file": uploaded_file.name,
+                    "time": datetime.now(WIB).strftime("%d %b %Y, %H:%M") + " WIB",
+                })
+                del st.session_state.history[MAX_HISTORY:]
 
                 low_html = ""
                 if confidence < LOW_CONFIDENCE:
@@ -428,6 +477,46 @@ with result_col:
 # =====================================================
 # TENTANG & FOOTER
 # =====================================================
+
+# =====================================================
+# RIWAYAT
+# =====================================================
+
+st.write("")
+head_l, head_r = st.columns([5, 1], vertical_alignment="center")
+with head_l:
+    html("""
+    <div class="section-title">Riwayat analisis</div>
+    <div class="section-desc" style="margin-bottom:0">Hasil pemeriksaan terakhir pada sesi ini (maksimal 12).</div>
+    """)
+with head_r:
+    if st.button("Hapus riwayat", key="clear_history", use_container_width=True,
+                 disabled=not st.session_state.history):
+        st.session_state.history = []
+        st.rerun()
+
+if st.session_state.history:
+    cards = ""
+    for e in st.session_state.history:
+        label, fg, bg = SEVERITY[e["sev"]]
+        cards += (
+            '<div class="h-card">'
+            f'<img src="data:image/jpeg;base64,{e["thumb"]}" alt="">'
+            '<div class="h-body">'
+            f'<div class="h-title">{escape(e["title"])}</div>'
+            f'<span class="chip" style="color:{fg};background:{bg}">{label}</span>'
+            f'<div class="h-meta">Keyakinan {e["conf"]:.1f}% &middot; {e["time"]}</div>'
+            f'<div class="h-file">{escape(e["file"])}</div>'
+            "</div></div>"
+        )
+    html(f'<div class="h-grid">{cards}</div>')
+else:
+    html("""
+    <div class="empty" style="margin-top:12px">
+        <div class="empty-t">Belum ada riwayat</div>
+        <div class="empty-d">Hasil analisis akan tersimpan di sini setelah Anda memeriksa daun.</div>
+    </div>
+    """)
 
 st.write("")
 with st.expander("Tentang TomatoCare"):
