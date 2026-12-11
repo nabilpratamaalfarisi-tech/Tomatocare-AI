@@ -1,4 +1,4 @@
-# 🍅 TomatoCare AI
+# TomatoCare AI
 ### Sistem Deteksi Penyakit Daun Tomat Menggunakan Deep Learning (VGG16)
 
 ## 1. Deskripsi Project
